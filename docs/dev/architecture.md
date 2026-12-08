@@ -91,9 +91,10 @@ User calls fetch_index("sm_index")
     │       └─► setattr(self, "sm_index", dataframe)
     │
     └─► Index not installed?
-            └─► Stream from the idc-index-data-artifacts bucket to a temp file
-            └─► Check its MD5 against the x-goog-hash response header
-            └─► Move into place with os.replace (only if the MD5 matches)
+            └─► idc_index_data.fetch_index(name, data_dir=indices_data_dir):
+            │       stream from the idc-index-data-artifacts bucket to a temp file,
+            │       check its MD5 against the x-goog-hash response header,
+            │       move into place (only if the MD5 matches)
             └─► Load into memory
             └─► Update indices_overview["sm_index"]["installed"] = True
 ```
