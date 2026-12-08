@@ -25,9 +25,16 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.x"
-      - uses: pre-commit/action@v3.0.1
+      - run: python -m pip install pre-commit
+      - uses: actions/cache@v6
         with:
-          extra_args: --hook-stage manual --all-files
+          path: ~/.cache/pre-commit
+          key: >-
+            pre-commit|${{ env.pythonLocation }}|${{
+            hashFiles('.pre-commit-config.yaml') }}
+      - run: >-
+          pre-commit run --show-diff-on-failure --color=always --hook-stage
+          manual --all-files
       - name: Run PyLint
         run: |
           echo "::add-matcher::$GITHUB_WORKSPACE/.github/matchers/pylint.json"

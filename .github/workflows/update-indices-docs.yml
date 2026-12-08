@@ -43,10 +43,21 @@ jobs:
           cd docs
           sphinx-build -W -b html . _build/html
 
-      - name: Run pre-commit on generated docs
-        uses: pre-commit/action@v3.0.1
+      - name: Install pre-commit
+        run: python -m pip install pre-commit
+
+      - name: Cache pre-commit environments
+        uses: actions/cache@v6
         with:
-          extra_args: --files docs/indices_reference.md
+          path: ~/.cache/pre-commit
+          key: >-
+            pre-commit|${{ env.pythonLocation }}|${{
+            hashFiles('.pre-commit-config.yaml') }}
+
+      - name: Run pre-commit on generated docs
+        run: >-
+          pre-commit run --show-diff-on-failure --color=always --files
+          docs/indices_reference.md
         continue-on-error: true
 
       - name: Check for changes
