@@ -1,140 +1,77 @@
-"""Tests for the hash-checked index download used by IDCClient.fetch_index."""
+"""Tests for how IDCClient.fetch_index uses idc_index_data.fetch_index.
+
+The download and its MD5 check are tested in idc-index-data.
+"""
 
 from __future__ import annotations
 
-import base64
-import hashlib
-import os
-import stat
-import sys
-import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import logging
+import urllib.error
+from pathlib import Path
 
+import idc_index_data
+import pandas as pd
 import pytest
-import requests
-from idc_index import IDCClientIndexVerificationError
-from idc_index.index import _download_verified, _md5_from_goog_hash
-
-BODY = b"PAR1" + bytes(range(256)) * 64 + b"PAR1"
-BODY_MD5 = base64.b64encode(hashlib.md5(BODY).digest()).decode("ascii")
-OTHER_MD5 = base64.b64encode(hashlib.md5(b"something else").digest()).decode("ascii")
-
-# path -> (status, headers, body, Content-Length to declare)
-ROUTES = {
-    # GCS sends one x-goog-hash header per hash type
-    "/ok": (
-        200,
-        [("x-goog-hash", "crc32c=AAAAAA=="), ("x-goog-hash", f"md5={BODY_MD5}")],
-        BODY,
-        len(BODY),
-    ),
-    "/wrong-md5": (
-        200,
-        [("x-goog-hash", "crc32c=AAAAAA=="), ("x-goog-hash", f"md5={OTHER_MD5}")],
-        BODY,
-        len(BODY),
-    ),
-    # composite objects report only CRC32C
-    "/crc32c-only": (200, [("x-goog-hash", "crc32c=AAAAAA==")], BODY, len(BODY)),
-    "/no-hash": (200, [], BODY, len(BODY)),
-    # connection closes before the declared length is sent
-    "/truncated": (
-        200,
-        [("x-goog-hash", f"md5={BODY_MD5}")],
-        BODY[:1000],
-        len(BODY),
-    ),
-    "/missing": (404, [], b"", 0),
-}
-
-
-class _Handler(BaseHTTPRequestHandler):
-    def do_GET(self):
-        status, headers, body, length = ROUTES[self.path]
-        self.send_response(status)
-        for name, value in headers:
-            self.send_header(name, value)
-        self.send_header("Content-Length", str(length))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def log_message(self, format, *args):
-        pass
+from idc_index import IDCClient, IDCClientIndexVerificationError
 
 
 @pytest.fixture(scope="module")
-def server_url():
-    server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    yield f"http://127.0.0.1:{server.server_port}"
-    server.shutdown()
-    server.server_close()
-    thread.join()
+def client():
+    return IDCClient()
 
 
-@pytest.mark.parametrize(
-    ("header", "expected"),
-    [
-        (f"crc32c=AAAAAA==, md5={BODY_MD5}", BODY_MD5),
-        (f"md5={BODY_MD5},crc32c=AAAAAA==", BODY_MD5),
-        ("crc32c=AAAAAA==", None),
-        ("", None),
-        (None, None),
-    ],
-)
-def test_md5_from_goog_hash(header, expected):
-    assert _md5_from_goog_hash(header) == expected
+@pytest.fixture
+def sm_index_not_installed(client, monkeypatch):
+    monkeypatch.setitem(client.indices_overview["sm_index"], "installed", False)
+    monkeypatch.setitem(client.indices_overview["sm_index"], "file_path", None)
+    monkeypatch.setattr(client, "sm_index", None)
 
 
-def test_download_matching_md5(server_url, tmp_path):
-    dest = tmp_path / "sub" / "index.parquet"
-    _download_verified(f"{server_url}/ok", str(dest))
-    assert dest.read_bytes() == BODY
-    assert list(dest.parent.iterdir()) == [dest]
+def test_verification_error_is_idc_index_data_error():
+    assert IDCClientIndexVerificationError is idc_index_data.IndexVerificationError
 
 
-@pytest.mark.skipif(
-    sys.platform == "win32", reason="Windows has no POSIX permission bits"
-)
-def test_download_honors_umask(server_url, tmp_path):
-    dest = tmp_path / "index.parquet"
-    old_umask = os.umask(0o022)
-    try:
-        _download_verified(f"{server_url}/ok", str(dest))
-    finally:
-        os.umask(old_umask)
-    assert stat.S_IMODE(dest.stat().st_mode) == 0o644
+@pytest.mark.usefixtures("sm_index_not_installed")
+def test_fetch_index_downloads_into_indices_data_dir(client, monkeypatch, tmp_path):
+    calls = []
+
+    def fake_fetch_index(name, data_dir=None):
+        calls.append((name, data_dir))
+        path = Path(tmp_path, f"{name}.parquet")
+        pd.DataFrame({"SeriesInstanceUID": ["1.2.3"]}).to_parquet(path)
+        return path
+
+    monkeypatch.setattr(idc_index_data, "fetch_index", fake_fetch_index)
+    client.fetch_index("sm_index")
+    assert calls == [("sm_index", client.indices_data_dir)]
+    assert client.indices_overview["sm_index"]["installed"] is True
+    assert client.indices_overview["sm_index"]["file_path"] == str(
+        tmp_path / "sm_index.parquet"
+    )
+    assert list(client.sm_index["SeriesInstanceUID"]) == ["1.2.3"]
 
 
-@pytest.mark.parametrize("route", ["/wrong-md5", "/crc32c-only", "/no-hash"])
-def test_download_unverified_is_rejected(server_url, tmp_path, route):
-    dest = tmp_path / "index.parquet"
+@pytest.mark.usefixtures("sm_index_not_installed")
+def test_fetch_index_logs_http_error(client, monkeypatch, caplog):
+    def fake_fetch_index(name, **_kwargs):
+        raise urllib.error.HTTPError(
+            client.indices_overview[name]["url"], 404, "Not Found", None, None
+        )
+
+    monkeypatch.setattr(idc_index_data, "fetch_index", fake_fetch_index)
+    with caplog.at_level(logging.ERROR):
+        client.fetch_index("sm_index")
+    assert "404" in caplog.text
+    assert client.indices_overview["sm_index"]["installed"] is False
+    assert client.sm_index is None
+
+
+@pytest.mark.usefixtures("sm_index_not_installed")
+def test_fetch_index_raises_verification_error(client, monkeypatch):
+    def fake_fetch_index(_name, **_kwargs):
+        raise idc_index_data.IndexVerificationError("MD5 mismatch")
+
+    monkeypatch.setattr(idc_index_data, "fetch_index", fake_fetch_index)
     with pytest.raises(IDCClientIndexVerificationError):
-        _download_verified(f"{server_url}{route}", str(dest))
-    assert list(tmp_path.iterdir()) == []
-
-
-def test_failed_download_keeps_existing_file(server_url, tmp_path):
-    dest = tmp_path / "index.parquet"
-    dest.write_bytes(b"previous")
-    with pytest.raises(IDCClientIndexVerificationError):
-        _download_verified(f"{server_url}/wrong-md5", str(dest))
-    assert dest.read_bytes() == b"previous"
-    assert list(tmp_path.iterdir()) == [dest]
-
-
-def test_truncated_download_leaves_no_file(server_url, tmp_path):
-    dest = tmp_path / "index.parquet"
-    # urllib3 2.x raises on a short read; urllib3 1.26 returns the short body
-    # silently, and then the MD5 check rejects it
-    with pytest.raises((requests.RequestException, IDCClientIndexVerificationError)):
-        _download_verified(f"{server_url}/truncated", str(dest))
-    assert list(tmp_path.iterdir()) == []
-
-
-def test_http_error_is_raised(server_url, tmp_path):
-    dest = tmp_path / "index.parquet"
-    with pytest.raises(requests.HTTPError):
-        _download_verified(f"{server_url}/missing", str(dest))
-    assert list(tmp_path.iterdir()) == []
+        client.fetch_index("sm_index")
+    assert client.indices_overview["sm_index"]["installed"] is False
