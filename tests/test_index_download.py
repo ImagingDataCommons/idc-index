@@ -126,7 +126,9 @@ def test_failed_download_keeps_existing_file(server_url, tmp_path):
 
 def test_truncated_download_leaves_no_file(server_url, tmp_path):
     dest = tmp_path / "index.parquet"
-    with pytest.raises(requests.RequestException):
+    # urllib3 2.x raises on a short read; urllib3 1.26 returns the short body
+    # silently, and then the MD5 check rejects it
+    with pytest.raises((requests.RequestException, IDCClientIndexVerificationError)):
         _download_verified(f"{server_url}/truncated", str(dest))
     assert list(tmp_path.iterdir()) == []
 
