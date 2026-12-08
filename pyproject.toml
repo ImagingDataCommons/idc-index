@@ -31,7 +31,7 @@ classifiers = [
 dynamic = ["version"]
 dependencies = [
   "click",
-  'duckdb>=1.0.0,<2.0.0',
+  'duckdb>=1.0.0,<3',
   "idc-index-data==25.0.5",
   "packaging",
   "pandas>=2.2.2,<4",
