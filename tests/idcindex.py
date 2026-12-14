@@ -6,7 +6,8 @@ import tempfile
 import unittest
 from itertools import product
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
+from urllib.parse import urlsplit
 
 import pandas as pd
 import pytest
@@ -1067,6 +1068,33 @@ class TestInsufficientDiskSpaceException(unittest.TestCase):
             assert result.exit_code == 0
             # The exception was raised, handled, and logged (not re-raised)
             assert result.exception is None
+
+
+class TestCitationsFromSelection(unittest.TestCase):
+    def test_citations_from_selection_json(self):
+        """Regression test for TypeError when debug-logging JSON dict citations."""
+        source_doi = "10.1234/example-collection"
+        client = IDCClient.__new__(IDCClient)
+        client.index = pd.DataFrame(
+            {"collection_id": ["example_collection"], "source_DOI": [source_doi]}
+        )
+
+        def fake_get(url, **_kwargs):
+            response = MagicMock(status_code=200)
+            response.json.return_value = {
+                "id": urlsplit(url).path.lstrip("/"),
+                "type": "dataset",
+            }
+            return response
+
+        with patch("idc_index.index.requests.get", side_effect=fake_get):
+            citations = client.citations_from_selection(
+                collection_id="example_collection",
+                citation_format=IDCClient.CITATION_FORMAT_JSON,
+            )
+
+        self.assertTrue(all(isinstance(c, dict) for c in citations))
+        self.assertIn({"id": source_doi, "type": "dataset"}, citations)
 
 
 if __name__ == "__main__":

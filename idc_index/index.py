@@ -1950,7 +1950,7 @@ Destination folder is not empty and sync size is less than total size.
                         citations.append(response.json())
                     else:
                         citations.append(response.text)
-                    logger.debug("Received citation: " + citations[-1])
+                    logger.debug("Received citation: %s", citations[-1])
 
                 else:
                     logger.error(f"Failed to get citation for DOI: {url}")
