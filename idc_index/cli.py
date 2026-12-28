@@ -90,6 +90,15 @@ def set_log_level(log_level):
     help="DICOM SeriesInstanceUID(s) to filter by.",
 )
 @click.option(
+    "--sop-instance-uid",
+    type=str,
+    multiple=True,
+    help=(
+        "DICOM SOPInstanceUID(s) for Slide Microscopy (SM) instances. "
+        "Repeat the option or separate UIDs with commas. Loads the SM instance index."
+    ),
+)
+@click.option(
     "--crdc-series-uuid",
     type=str,
     multiple=True,
@@ -148,6 +157,7 @@ def download_from_selection(
     patient_id,
     study_instance_uid,
     series_instance_uid,
+    sop_instance_uid,
     crdc_series_uuid,
     analysis_result_id,
     analysis_results,
@@ -157,18 +167,34 @@ def download_from_selection(
     log_level,
     dir_template,
 ):
-    """Download from a selection of collection(s), patient(s), study(studies) and series.
+    """Download a selection of collections, patients, studies, series or SM instances.
 
-    The filtering will be applied in sequence by first selecting the collection(s), followed by
-    patient(s), study(studies) and series. If no filtering is applied, all the files will be downloaded.
+    The most specific identifier takes precedence. For Slide Microscopy, use
+    --sop-instance-uid to select individual files. It cannot be combined with
+    --crdc-series-uuid.
     The analysis result filters (--analysis-result-id, --analysis-results) are applied on top
     of the selection defined by the other filters.
     """
+    sop_uids = None
+    if sop_instance_uid:
+        # The API gives crdc_series_uuid precedence over individual instances.
+        if crdc_series_uuid:
+            raise click.UsageError(
+                "--sop-instance-uid cannot be combined with --crdc-series-uuid."
+            )
+        sop_uids = [uid.strip() for arg in sop_instance_uid for uid in arg.split(",")]
+        if not all(sop_uids):
+            raise click.BadParameter(
+                "SOP instance UIDs must not be empty.", param_hint="--sop-instance-uid"
+            )
+
     # Set the logging level for the CLI module
     set_log_level(log_level)
     # Create an instance of the IDCClient
     client = IDCClient()
     logger_cli.info(f"Downloading from IDC {client.get_idc_version()} index")
+    if sop_uids:
+        client.fetch_index("sm_instance_index")
     # Parse the input parameters and pass them to IDCClient's download_from_selection method
     collection_id = (
         [cid.strip() for cid in (",".join(collection_id)).split(",")]
@@ -222,6 +248,7 @@ def download_from_selection(
             patientId=patient_id,
             studyInstanceUID=study_instance_uid,
             seriesInstanceUID=series_instance_uid,
+            sopInstanceUID=sop_uids,
             crdc_series_uuid=crdc_series_uuid,
             analysis_result_id=analysis_result_id,
             analysis_results=analysis_results.lower(),
