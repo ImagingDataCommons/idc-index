@@ -11,7 +11,7 @@ import tempfile
 import time
 import urllib.error
 from collections.abc import Callable
-from importlib.metadata import distribution, version
+from importlib.metadata import PackageNotFoundError, distribution, version
 from pathlib import Path
 
 import duckdb
@@ -140,16 +140,22 @@ class IDCClient:
         self.sm_instance_index = None
         self.clinical_index = None
 
-        # Lookup s5cmd
-        self.s5cmdPath = shutil.which("s5cmd")
-        if self.s5cmdPath is None:
-            # Workaround to support environment without a properly setup PATH
-            # See https://github.com/Slicer/Slicer/pull/7587
-            logger.debug("Falling back to looking up s5cmd along side the package")
-            for script in distribution("s5cmd").files:
-                if str(script).startswith("s5cmd/bin/s5cmd"):
-                    self.s5cmdPath = script.locate().resolve(strict=True)
+        # Prefer s5cmd from the installed Python distribution to avoid using
+        # an incompatible system executable in environments such as Slicer.
+        self.s5cmdPath = None
+        try:
+            scripts = distribution("s5cmd").files or ()
+        except PackageNotFoundError:
+            scripts = ()
+        for script in scripts:
+            if str(script) in ("s5cmd/bin/s5cmd", "s5cmd/bin/s5cmd.exe"):
+                executable = script.locate()
+                if executable.is_file():
+                    self.s5cmdPath = str(executable.resolve())
                     break
+        if self.s5cmdPath is None:
+            logger.debug("Falling back to looking up s5cmd on PATH")
+            self.s5cmdPath = shutil.which("s5cmd")
         if self.s5cmdPath is None:
             raise FileNotFoundError(
                 "s5cmd executable not found. Please install s5cmd from https://github.com/peak/s5cmd#installation"
