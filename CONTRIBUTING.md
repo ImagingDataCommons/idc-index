@@ -114,8 +114,8 @@ checklist:
 
 1. Create a draft release from the tag and generate its release notes.
 2. Above the generated list, add a **Highlights** section covering:
-   - **Data:** If the `idc-index-data` pin changed, include its version and
-     the IDC release number, and link to its release notes.
+   - **Data:** If the `idc-index-data` pin changed, include its version and the
+     IDC release number, and link to its release notes.
    - **API:** New or changed `IDCClient` methods and CLI options, deprecations,
      and removals.
    - **Fixes:** Changes users will notice.
